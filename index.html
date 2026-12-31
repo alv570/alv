@@ -19,7 +19,7 @@
         loadScript("https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js");
       }
       if (!window.ReactDOM) {
-        loadScript("https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js");
+        loadScript("https://cdn.jsdelivr.net/npm/react-dom@18/umd/react.production.min.js");
       }
     }
   </script>
@@ -429,7 +429,6 @@
         }
       ]);
 
-      // Listado aislado de personas en Envíos (no altera stock, cierres, pufos ni cálculos existentes)
       const [enviosPersonas, setEnviosPersonas] = useState([
         { id: "ep_1", nombre: "Ejemplo Persona", loteriaYEnvio: 55, soloLoteria: 45 }
       ]);
@@ -626,7 +625,6 @@
         return { totalApp, totalReal: totalApp, diff: 0, modo: "sin_cambio" };
       }, [stock, cajaTurno, arqueoBilletesReal, arqueoMonedasReal, arqueoDiferenciaManual]);
 
-      // No Informado (excluye ni_c_ en acumulado)
       const [noInformado, setNoInformado] = useState([
         {
           id: "ni_1",
@@ -655,7 +653,6 @@
         nota: ""
       });
 
-      // Comparativa anual por semanas
       const [mostrarComparativaAnual, setMostrarComparativaAnual] = useState(false);
       const [mostrarArqueoGlobal, setMostrarArqueoGlobal] = useState(false);
       const [comparativaSemanas, setComparativaSemanas] = useState([
@@ -683,7 +680,6 @@
       const [arqueoCompSemanaDesde, setArqueoCompSemanaDesde] = useState("1");
       const [arqueoCompSemanaHasta, setArqueoCompSemanaHasta] = useState("2");
 
-      // Bloc de notas y marcas de corte
       const [notasRecordatorio, setNotasRecordatorio] = useState("");
       const [corteDiferida, setCorteDiferida] = useState({
         fecha: "",
@@ -862,6 +858,72 @@
         );
       };
 
+      const findTitularIdByName = (name) => {
+        if (!name) return "";
+        const norm = String(name).trim().toUpperCase();
+        const found = titulares.find((t) => t.nombre.trim().toUpperCase() === norm);
+        return found ? found.id : "";
+      };
+
+      const findSorteoIdByLabel = (label) => {
+        if (!label) return "navidad";
+        const norm = String(label).trim().toLowerCase();
+        const found = SORTEOS.find(
+          (s) => s.id.toLowerCase() === norm || s.label.toLowerCase() === norm
+        );
+        return found ? found.id : "navidad";
+      };
+
+      const editingHistCalculo = useMemo(() => {
+        if (
+          !editingHistItem ||
+          editingHistItem._source !== "movimiento" ||
+          editingHistItem._orig?.tipo !== "Cierre de Caja"
+        ) {
+          return null;
+        }
+        const td = !!editingHistItem.tieneDescuadre;
+        const mSobra = editingHistItem.motivosSobra || {};
+        const mFalta = editingHistItem.motivosFalta || {};
+        const devItems = editingHistItem.devolucionesPufoItems || [];
+        const pagItems = editingHistItem.pagosPufoItems || [];
+        const premItems = editingHistItem.premiosAbonadosItems || [];
+        const pvItems = editingHistItem.pufosVendidosItems || [];
+
+        const totalSobra = td
+          ? round2(
+              motivosSobraLista.reduce((sum, m) => {
+                if (m === "Devolución de ventas pufo") return sum + sumLineItems(devItems);
+                if (m === "Pago de pufos") return sum + sumLineItems(pagItems);
+                if (m === "Premios abonados / de pufos") return sum + sumLineItems(premItems);
+                return sum + (parseFloat(mSobra[m]) || 0);
+              }, 0) + (parseFloat(editingHistItem.motivoLibreSobraImporte) || 0)
+            )
+          : 0;
+
+        const totalFalta = td
+          ? round2(
+              motivosFaltaLista.reduce((sum, m) => {
+                if (m === "Pufo vendido") return sum + sumLineItems(pvItems);
+                return sum + (parseFloat(mFalta[m]) || 0);
+              }, 0) + (parseFloat(editingHistItem.motivoLibreFaltaImporte) || 0)
+            )
+          : 0;
+
+        const bE = parseFloat(editingHistItem.bEmpiezas) || 0;
+        const mE = parseFloat(editingHistItem.mEmpiezas) || 0;
+        const bT = parseFloat(editingHistItem.bTerminas) || 0;
+        const mT = parseFloat(editingHistItem.mTerminas) || 0;
+        const t = parseFloat(editingHistItem.tpv) || 0;
+        const tc = parseFloat(editingHistItem.ticketCaja) || 0;
+        const resultadoDia = round2(bT + mT + t - (bE + mE) - totalSobra + totalFalta);
+        const diferencia = round2(resultadoDia - tc);
+        const estado =
+          diferencia > 0.005 ? "SOBRA" : diferencia < -0.005 ? "FALTA" : "CUADRA";
+
+        return { totalSobra, totalFalta, resultadoDia, diferencia, estado };
+      }, [editingHistItem, motivosSobraLista, motivosFaltaLista]);
+
       const handleGuardarCierreCaja = (e) => {
         e.preventDefault();
         const { bE, mE, bT, mT, t, tc, resultadoDia, diferencia, estado } = calculoCaja;
@@ -890,8 +952,6 @@
             ...prev
           ]);
         }
-
-        // Quirúrgico: no mezclar el concepto "No informado" de descuadres de caja en el array noInformado por sorteo.
 
         if (tieneDescuadre) {
           pufosVendidosItems.forEach((it, i) => {
@@ -1288,10 +1348,16 @@
           return showToast("Selecciona titular e importe", "error");
         }
         const isComunicadaPago = pufoOpTipo === "paga" && pufoOpMotivoCobro === "Comunicada";
-        const isDiferida = pufoOpTipo === "aumenta" ? pufoOpSubtipo === "Diferida" : isComunicadaPago;
+        const isDiferida =
+          pufoOpTipo === "aumenta"
+            ? pufoOpSubtipo === "Diferida" || pufoOpSubtipo === "Devolución Diferida"
+            : isComunicadaPago;
         const delta = pufoOpTipo === "aumenta" ? imp : -imp;
         applyDebtDeltas([{ titularId: pufoOpTitular, sorteo: pufoOpSorteo, diferida: isDiferida, delta }]);
-        if (pufoOpTipo === "aumenta" && pufoOpSubtipo === "Diferida") {
+        if (
+          pufoOpTipo === "aumenta" &&
+          (pufoOpSubtipo === "Diferida" || pufoOpSubtipo === "Devolución Diferida")
+        ) {
           setDiferidaAumentosAcumulados((prev) => round2(prev + imp));
         }
         if (isComunicadaPago) {
@@ -1420,8 +1486,11 @@
 
         if (item._source === "movimiento") {
           if (orig.tipo === "Cierre de Caja" && orig.cierreId) {
-            const prevCierre = cierres.find((c) => c.id === orig.cierreId);
+            const prevCierre = item.prevCierre || cierres.find((c) => c.id === orig.cierreId);
             if (prevCierre) {
+              const cierreTs = String(prevCierre.id || "").startsWith("c_")
+                ? String(prevCierre.id).slice(2)
+                : "";
               const bE = parseFloat(item.bEmpiezas) || 0;
               const mE = parseFloat(item.mEmpiezas) || 0;
               const bT = parseFloat(item.bTerminas) || 0;
@@ -1429,22 +1498,293 @@
               const t = parseFloat(item.tpv) || 0;
               const tc = parseFloat(item.ticketCaja) || 0;
               const v = parseFloat(item.ventas) || 0;
-              const sobra = parseFloat(item.totalMotivosSobra) || 0;
-              const falta = parseFloat(item.totalMotivosFalta) || 0;
-              const resultadoDia = round2(bT + mT + t - (bE + mE) - sobra + falta);
+              const newTurno = item.turno || prevCierre.turno;
+              const newFecha = item.fecha || prevCierre.fecha;
+              const td = !!item.tieneDescuadre;
+
+              const mSobra = item.motivosSobra || {};
+              const mFalta = item.motivosFalta || {};
+              const devItems = item.devolucionesPufoItems || [];
+              const pagItems = item.pagosPufoItems || [];
+              const premItems = item.premiosAbonadosItems || [];
+              const pvItems = item.pufosVendidosItems || [];
+              const libreSobraTxt = (item.motivoLibreSobraTexto || "").trim();
+              const libreSobraImp = parseFloat(item.motivoLibreSobraImporte) || 0;
+              const libreFaltaTxt = (item.motivoLibreFaltaTexto || "").trim();
+              const libreFaltaImp = parseFloat(item.motivoLibreFaltaImporte) || 0;
+              const envDetTxt = (item.envioDetalle || "").trim();
+
+              // 1. Revertir stock del cierre anterior
+              const prevDeltaB = round2((Number(prevCierre.bTerminas) || 0) - (Number(prevCierre.bEmpiezas) || 0));
+              const prevDeltaM = round2((Number(prevCierre.mTerminas) || 0) - (Number(prevCierre.mEmpiezas) || 0));
+              const newDeltaB = round2(bT - bE);
+              const newDeltaM = round2(mT - mE);
+
+              const nextStockObj = {
+                ...stock,
+                [prevCierre.turno]: {
+                  billetes: round2((stock[prevCierre.turno]?.billetes || 0) - prevDeltaB),
+                  monedas: round2((stock[prevCierre.turno]?.monedas || 0) - prevDeltaM)
+                }
+              };
+              nextStockObj[newTurno] = {
+                billetes: round2((nextStockObj[newTurno]?.billetes || 0) + newDeltaB),
+                monedas: round2((nextStockObj[newTurno]?.monedas || 0) + newDeltaM)
+              };
+              const nextStockTurno = nextStockObj[newTurno];
+              setStock(nextStockObj);
+
+              // 2. Revertir deltas de deuda y comunicadaCobrosPufos del cierre anterior
+              const allDeltas = [];
+              let deltaComunicada = 0;
+
+              const prevDet = prevCierre.detalleCierre || {};
+              (prevDet.faltaDetalle || []).forEach((entry) => {
+                if (entry.motivo === "Pufo vendido" && Array.isArray(entry.items)) {
+                  entry.items.forEach((it) => {
+                    const tid = findTitularIdByName(it.titular);
+                    const imp = Number(it.importe) || 0;
+                    if (tid && imp > 0) {
+                      allDeltas.push({
+                        titularId: tid,
+                        sorteo: findSorteoIdByLabel(it.sorteo),
+                        diferida: false,
+                        delta: -imp
+                      });
+                    }
+                  });
+                }
+              });
+              (prevDet.sobraDetalle || []).forEach((entry) => {
+                if (
+                  ["Devolución de ventas pufo", "Pago de pufos", "Premios abonados / de pufos"].includes(
+                    entry.motivo
+                  ) &&
+                  Array.isArray(entry.items)
+                ) {
+                  entry.items.forEach((it) => {
+                    const tid = findTitularIdByName(it.titular);
+                    const imp = Number(it.importe) || 0;
+                    if (tid && imp > 0) {
+                      const esComPago =
+                        entry.motivo === "Pago de pufos" &&
+                        (it.motivoCobro || "Comunicada") === "Comunicada";
+                      allDeltas.push({
+                        titularId: tid,
+                        sorteo: findSorteoIdByLabel(it.sorteo),
+                        diferida: esComPago,
+                        delta: imp
+                      });
+                      if (esComPago) deltaComunicada -= imp;
+                    }
+                  });
+                }
+              });
+
+              // 3. Aplicar nuevos deltas de deuda, comunicadaCobrosPufos y construir nuevos movimientos de pufos
+              const newPufoMovs = [];
+              const tsMov = cierreTs || String(Date.now());
+              if (td) {
+                pvItems.forEach((it, i) => {
+                  const imp = parseFloat(it.importe) || 0;
+                  if (it.titularId && imp > 0) {
+                    allDeltas.push({
+                      titularId: it.titularId,
+                      sorteo: it.sorteo,
+                      diferida: false,
+                      delta: imp
+                    });
+                    const nom = titulares.find((x) => x.id === it.titularId)?.nombre || "";
+                    newPufoMovs.push({
+                      id: `m_pv_${tsMov}_${i}`,
+                      cierreId: prevCierre.id,
+                      fecha: newFecha,
+                      turno: newTurno,
+                      tipo: "Pufo (Vendida Terminal)",
+                      titularId: it.titularId,
+                      sorteo: it.sorteo,
+                      diferida: false,
+                      concepto: `${nom} - ${it.sorteo.toUpperCase()}`,
+                      importe: imp
+                    });
+                  }
+                });
+                [
+                  ["Devolución ventas pufo", devItems],
+                  ["Pago de pufos", pagItems],
+                  ["Premios abonados / de pufos", premItems]
+                ].forEach(([tipo, list]) => {
+                  list.forEach((it, i) => {
+                    const imp = parseFloat(it.importe) || 0;
+                    if (it.titularId && imp > 0) {
+                      const esComPago =
+                        tipo === "Pago de pufos" && (it.motivoCobro || "Comunicada") === "Comunicada";
+                      allDeltas.push({
+                        titularId: it.titularId,
+                        sorteo: it.sorteo,
+                        diferida: esComPago,
+                        delta: -imp
+                      });
+                      if (esComPago) deltaComunicada += imp;
+                      const nom = titulares.find((x) => x.id === it.titularId)?.nombre || "";
+                      newPufoMovs.push({
+                        id: `m_${tipo}_${tsMov}_${i}`,
+                        cierreId: prevCierre.id,
+                        fecha: newFecha,
+                        turno: newTurno,
+                        tipo: esComPago ? "Pufo Paga (Comunicada)" : tipo,
+                        titularId: it.titularId,
+                        sorteo: it.sorteo,
+                        diferida: esComPago,
+                        concepto: `${nom} - ${it.sorteo.toUpperCase()}${
+                          esComPago ? " (Diferida / Comunicada)" : ""
+                        }`,
+                        importe: -imp
+                      });
+                    }
+                  });
+                });
+              }
+
+              if (allDeltas.length > 0) {
+                applyDebtDeltas(allDeltas);
+                cambios.push("pufos");
+              }
+              if (deltaComunicada !== 0) {
+                setComunicadaCobrosPufos((prev) => round2(prev + deltaComunicada));
+              }
+
+              // 4. Actualizar/eliminar envío asociado al cierre
+              const newEnvioImporte = td ? parseFloat(mFalta["Envíos"]) || 0 : 0;
+              const prevEnvioEntry = (prevDet.faltaDetalle || []).find((x) => x.motivo === "Envíos");
+              setEnvios((prev) => {
+                const matchEnv = (ev) => {
+                  if (cierreTs && ev.id === `e_${cierreTs}`) return true;
+                  if (
+                    prevEnvioEntry &&
+                    ev.fecha === prevCierre.fecha &&
+                    ev.turno === prevCierre.turno &&
+                    round2(ev.importe) === round2(prevEnvioEntry.importe)
+                  ) {
+                    return true;
+                  }
+                  return false;
+                };
+                const filtered = prev.filter((ev) => !matchEnv(ev));
+                if (newEnvioImporte > 0) {
+                  return [
+                    {
+                      id: cierreTs ? `e_${cierreTs}` : `e_${Date.now()}`,
+                      fecha: newFecha,
+                      turno: newTurno,
+                      detalle: envDetTxt || `Envío registrado en cierre (${newTurno})`,
+                      importe: round2(newEnvioImporte),
+                      estado: "Registrado"
+                    },
+                    ...filtered
+                  ];
+                }
+                return filtered;
+              });
+              if (newEnvioImporte > 0 || prevEnvioEntry) {
+                cambios.push("Envíos");
+              }
+
+              // 5. Reconstruir sobraDetalle y faltaDetalle
+              const formatItems = (list, includeMotivo = false) =>
+                list
+                  .filter((it) => (parseFloat(it.importe) || 0) > 0)
+                  .map((it) => ({
+                    titular: titulares.find((x) => x.id === it.titularId)?.nombre || "Sin titular",
+                    sorteo: (SORTEOS.find((s) => s.id === it.sorteo)?.label || it.sorteo || "").toUpperCase(),
+                    ...(includeMotivo ? { motivoCobro: it.motivoCobro || "Comunicada" } : {}),
+                    importe: round2(parseFloat(it.importe) || 0)
+                  }));
+
+              const sobraDetalle = [];
+              const faltaDetalle = [];
+              let totalSobraCalc = 0;
+              let totalFaltaCalc = 0;
+
+              if (td) {
+                motivosSobraLista.forEach((m) => {
+                  if (m === "Devolución de ventas pufo") {
+                    const items = formatItems(devItems);
+                    if (items.length > 0) {
+                      const tot = round2(sumLineItems(devItems));
+                      sobraDetalle.push({ motivo: m, items, total: tot });
+                      totalSobraCalc += tot;
+                    }
+                  } else if (m === "Pago de pufos") {
+                    const items = formatItems(pagItems, true);
+                    if (items.length > 0) {
+                      const tot = round2(sumLineItems(pagItems));
+                      sobraDetalle.push({ motivo: m, items, total: tot });
+                      totalSobraCalc += tot;
+                    }
+                  } else if (m === "Premios abonados / de pufos") {
+                    const items = formatItems(premItems);
+                    if (items.length > 0) {
+                      const tot = round2(sumLineItems(premItems));
+                      sobraDetalle.push({ motivo: m, items, total: tot });
+                      totalSobraCalc += tot;
+                    }
+                  } else {
+                    const imp = parseFloat(mSobra[m]) || 0;
+                    if (imp > 0) {
+                      sobraDetalle.push({ motivo: m, importe: round2(imp) });
+                      totalSobraCalc += imp;
+                    }
+                  }
+                });
+                if (libreSobraImp > 0 || libreSobraTxt) {
+                  sobraDetalle.push({
+                    motivo: `Motivo puntual: ${libreSobraTxt || "Sin descripción"}`,
+                    importe: round2(libreSobraImp)
+                  });
+                  totalSobraCalc += libreSobraImp;
+                }
+
+                motivosFaltaLista.forEach((m) => {
+                  if (m === "Pufo vendido") {
+                    const items = formatItems(pvItems);
+                    if (items.length > 0) {
+                      const tot = round2(sumLineItems(pvItems));
+                      faltaDetalle.push({ motivo: m, items, total: tot });
+                      totalFaltaCalc += tot;
+                    }
+                  } else {
+                    const imp = parseFloat(mFalta[m]) || 0;
+                    if (imp > 0) {
+                      faltaDetalle.push({
+                        motivo: m,
+                        importe: round2(imp),
+                        ...(m === "Envíos" && envDetTxt ? { nota: envDetTxt } : {})
+                      });
+                      totalFaltaCalc += imp;
+                    }
+                  }
+                });
+                if (libreFaltaImp > 0 || libreFaltaTxt) {
+                  faltaDetalle.push({
+                    motivo: `Motivo puntual: ${libreFaltaTxt || "Sin descripción"}`,
+                    importe: round2(libreFaltaImp)
+                  });
+                  totalFaltaCalc += libreFaltaImp;
+                }
+              }
+
+              const sobraFinal = round2(totalSobraCalc);
+              const faltaFinal = round2(totalFaltaCalc);
+              const resultadoDia = round2(bT + mT + t - (bE + mE) - sobraFinal + faltaFinal);
               const diferencia = round2(resultadoDia - tc);
               const estado =
                 diferencia > 0.005 ? "SOBRA" : diferencia < -0.005 ? "FALTA" : "CUADRA";
-              const deltaB = round2(bT - bE - (prevCierre.bTerminas - prevCierre.bEmpiezas));
-              const deltaM = round2(mT - mE - (prevCierre.mTerminas - prevCierre.mEmpiezas));
-              const nextStockTurno = {
-                billetes: round2((stock[prevCierre.turno]?.billetes || 0) + deltaB),
-                monedas: round2((stock[prevCierre.turno]?.monedas || 0) + deltaM)
-              };
-              setStock((s) => ({ ...s, [prevCierre.turno]: nextStockTurno }));
+
               const updatedCierre = {
                 ...prevCierre,
-                fecha: item.fecha,
+                fecha: newFecha,
+                turno: newTurno,
                 bEmpiezas: bE,
                 mEmpiezas: mE,
                 bTerminas: bT,
@@ -1452,30 +1792,56 @@
                 tpv: t,
                 ticketCaja: tc,
                 ventas: v,
-                totalMotivosSobra: sobra,
-                totalMotivosFalta: falta,
+                totalMotivosSobra: sobraFinal,
+                totalMotivosFalta: faltaFinal,
                 resultadoDia,
                 diferencia,
                 estado,
-                stockResultante: nextStockTurno
+                stockResultante: nextStockTurno,
+                detalleCierre: {
+                  tieneDescuadre: td,
+                  sobraDetalle,
+                  faltaDetalle
+                }
               };
               setCierres((list) =>
                 list.map((c) => (c.id === updatedCierre.id ? updatedCierre : c))
               );
-              setMovimientos((list) =>
-                list.map((m) =>
-                  m.id === orig.id
-                    ? {
-                        ...m,
-                        fecha: item.fecha,
-                        concepto: `Cierre ${estado} (Dif: ${formatCurrency(diferencia)})`,
-                        importe: resultadoDia,
-                        detalle: `Ventas: ${formatCurrency(v)} | TPV: ${formatCurrency(t)}`,
-                        stockResultante: nextStockTurno
-                      }
-                    : m
-                )
-              );
+
+              // 6. Eliminar movimientos de pufos antiguos de este cierre y añadir los nuevos + actualizar movimiento principal
+              setMovimientos((list) => {
+                const isOldPufoFromCierre = (m) => {
+                  if (m.id === orig.id) return false;
+                  if (m.cierreId && m.cierreId === prevCierre.id) return true;
+                  if (
+                    cierreTs &&
+                    (m.id.startsWith(`m_pv_${cierreTs}_`) ||
+                      m.id.startsWith(`m_Devolución ventas pufo_${cierreTs}_`) ||
+                      m.id.startsWith(`m_Pago de pufos_${cierreTs}_`) ||
+                      m.id.startsWith(`m_Premios abonados / de pufos_${cierreTs}_`))
+                  ) {
+                    return true;
+                  }
+                  return false;
+                };
+                const cleaned = list
+                  .filter((m) => !isOldPufoFromCierre(m))
+                  .map((m) =>
+                    m.id === orig.id
+                      ? {
+                          ...m,
+                          fecha: newFecha,
+                          turno: newTurno,
+                          concepto: `Cierre ${estado} (Dif: ${formatCurrency(diferencia)})`,
+                          importe: resultadoDia,
+                          detalle: `Ventas: ${formatCurrency(v)} | TPV: ${formatCurrency(t)}`,
+                          stockResultante: nextStockTurno
+                        }
+                      : m
+                  );
+                return newPufoMovs.length > 0 ? [...newPufoMovs, ...cleaned] : cleaned;
+              });
+
               cambios.push(`cierre (${estado})`);
             }
           } else if (orig.titularId && orig.sorteo) {
@@ -2111,6 +2477,15 @@
         { id: "informes", label: "Informes", icon: BarChart3 },
         { id: "historico", label: "Histórico", icon: History }
       ];
+
+      // Orden alfabético para el desplegable de titulares en "Registrar Operación de Pufo"
+      const titularesOrdenados = useMemo(
+        () =>
+          [...titulares].sort((a, b) =>
+            a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" })
+          ),
+        [titulares]
+      );
 
       const titularesFiltrados = useMemo(
         () => titulares.filter((t) => t.nombre.toLowerCase().includes(pufoSearch.toLowerCase())),
@@ -3779,7 +4154,7 @@
                       className={`w-full px-3 py-2 text-sm ${inputLight}`}
                     >
                       <option value="">Selecciona titular...</option>
-                      {titulares.map((t) => (
+                      {titularesOrdenados.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.nombre}
                         </option>
@@ -3817,6 +4192,7 @@
                       >
                         <option value="Vendida Terminal">Vendida Terminal</option>
                         <option value="Diferida">Diferida</option>
+                        <option value="Devolución Diferida">Devolución Diferida</option>
                         <option value="Vendida sin pasar por terminal">
                           Vendida sin pasar por terminal
                         </option>
@@ -5208,239 +5584,191 @@
                         </div>
                       </div>
                       <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
-                        <div className="text-amber-800 font-semibold">Arqueos Pufos (Atrasados)</div>
-                        <div
-                          className={`text-base font-extrabold ${
-                            arqueoGlobalRango.pufosArqueoNeto >= 0
-                              ? "text-emerald-800"
-                              : "text-rose-800"
-                          }`}
-                        >
-                          {arqueoGlobalRango.pufosArqueoNeto >= 0 ? "+" : ""}
-                          {formatCurrency(arqueoGlobalRango.pufosArqueoNeto)}
+                        <div className="text-amber-800 font-semibold">Arqueos Caja (Neto)</div>
+                        <div className="text-base font-extrabold text-amber-950">
+                          {arqueoGlobalRango.totalArqueosCajas >= 0 ? "+" : ""}
+                          {formatCurrency(arqueoGlobalRango.totalArqueosCajas)}
+                        </div>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200">
+                        <div className="text-indigo-800 font-semibold">No informado en Cajas</div>
+                        <div className="text-base font-extrabold text-indigo-950">
+                          {formatCurrency(arqueoGlobalRango.totalNoInformadoCajas)}
+                        </div>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-300">
+                        <div className="text-slate-700 font-semibold">No pasado por terminal</div>
+                        <div className="text-base font-extrabold text-slate-900">
+                          {formatCurrency(arqueoGlobalRango.totalSinPasarTerminal)}
                         </div>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                      {TURNOS.map((t) => {
-                        const box = arqueoGlobalRango.cajasPorTurno[t.id] || {
-                          sobras: 0,
-                          faltas: 0,
-                          arqueos: 0
-                        };
-                        return (
-                          <div key={t.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                            <div className="font-bold text-slate-800 mb-1">Turno {t.label}</div>
-                            <div className="flex justify-between">
-                              <span>Sobras:</span>
-                              <span className="text-emerald-700 font-semibold">
-                                +{formatCurrency(box.sobras)}
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>Faltas:</span>
-                              <span className="text-rose-700 font-semibold">
-                                -{formatCurrency(box.faltas)}
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>Arqueo caja:</span>
-                              <span
-                                className={`font-semibold ${
-                                  box.arqueos >= 0 ? "text-emerald-700" : "text-rose-700"
-                                }`}
-                              >
-                                {box.arqueos >= 0 ? "+" : ""}
-                                {formatCurrency(box.arqueos)}
-                              </span>
-                            </div>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="border rounded-xl overflow-hidden">
+                        <div className="px-3.5 py-2 bg-slate-50 border-b text-xs font-bold text-slate-800">
+                          Desglose por Turno (Cierres + Arqueos de Caja)
+                        </div>
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-slate-50/70 border-b">
+                            <tr>
+                              <th className="px-3 py-2">Turno</th>
+                              <th className="px-3 py-2 text-right">Sobras</th>
+                              <th className="px-3 py-2 text-right">Faltas</th>
+                              <th className="px-3 py-2 text-right">Arqueos</th>
+                              <th className="px-3 py-2 text-right">Neto</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y">
+                            {TURNOS.map((t) => {
+                              const d = arqueoGlobalRango.cajasPorTurno[t.id] || {
+                                sobras: 0,
+                                faltas: 0,
+                                arqueos: 0
+                              };
+                              const neto = round2(d.sobras - d.faltas + d.arqueos);
+                              return (
+                                <tr key={t.id}>
+                                  <td className="px-3 py-2 font-semibold">{t.label}</td>
+                                  <td className="px-3 py-2 text-right text-emerald-700">
+                                    +{formatCurrency(d.sobras)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right text-rose-700">
+                                    -{formatCurrency(d.faltas)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right">
+                                    {d.arqueos >= 0 ? "+" : ""}
+                                    {formatCurrency(d.arqueos)}
+                                  </td>
+                                  <td
+                                    className={`px-3 py-2 text-right font-bold ${
+                                      neto >= 0 ? "text-emerald-700" : "text-rose-700"
+                                    }`}
+                                  >
+                                    {neto >= 0 ? "+" : ""}
+                                    {formatCurrency(neto)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="border rounded-xl p-4 bg-slate-50/70 flex flex-col justify-between space-y-3 text-xs">
+                        <div>
+                          <div className="font-bold text-slate-800 mb-1">
+                            Arqueos de Abonados Atrasados (Pufos)
                           </div>
-                        );
-                      })}
+                          <p className="text-slate-500">
+                            Diferencia neta al igualar deudas reales de abonados atrasados en el rango.
+                          </p>
+                        </div>
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-200">
+                          <span className="font-semibold text-slate-700">Impacto en Pufos:</span>
+                          <span
+                            className={`text-base font-extrabold ${
+                              arqueoGlobalRango.pufosArqueoNeto >= 0
+                                ? "text-emerald-700"
+                                : "text-rose-700"
+                            }`}
+                          >
+                            {arqueoGlobalRango.pufosArqueoNeto >= 0 ? "+" : ""}
+                            {formatCurrency(arqueoGlobalRango.pufosArqueoNeto)}
+                          </span>
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+                    <div className="border rounded-xl p-4 bg-indigo-50/40 border-indigo-200 space-y-3 text-xs">
+                      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
                         <div>
                           <div className="font-bold text-slate-900">
-                            Comparativa Ventas (Turnos + No Informado manual + Comunicado vs Semanas)
+                            Comparativa Ventas App vs Comparativa Anual (Semanas)
                           </div>
-                          <div className="text-slate-500">
-                            Si Comparativa Semanas &gt; suma de los 3 valores = Pérdida (−); si es menor = Ganancia (+).
-                          </div>
+                          <p className="text-slate-500">
+                            (Ventas turnos + No Informado manual + Comunicado manual) − Ventas Comparativa Anual.
+                          </p>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="number"
-                            value={arqueoCompAnio}
-                            onChange={(e) => setArqueoCompAnio(e.target.value)}
-                            placeholder="Año"
-                            style={{ colorScheme: "light" }}
-                            className={`w-20 px-2 py-1.5 ${inputLight}`}
-                          />
-                          <input
-                            type="number"
-                            min="1"
-                            max="53"
-                            value={arqueoCompSemanaDesde}
-                            onChange={(e) => setArqueoCompSemanaDesde(e.target.value)}
-                            placeholder="Sem. desde"
-                            style={{ colorScheme: "light" }}
-                            className={`w-20 px-2 py-1.5 ${inputLight}`}
-                          />
-                          <input
-                            type="number"
-                            min="1"
-                            max="53"
-                            value={arqueoCompSemanaHasta}
-                            onChange={(e) => setArqueoCompSemanaHasta(e.target.value)}
-                            placeholder="Sem. hasta"
-                            style={{ colorScheme: "light" }}
-                            className={`w-20 px-2 py-1.5 ${inputLight}`}
-                          />
-                          <div className="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-semibold whitespace-nowrap">
-                            Comunicado (auto):{" "}
-                            <strong className="text-slate-900">
-                              {formatCurrency(arqueoGlobalRango.comunicadoManual)}
-                            </strong>
+                        <div className="flex flex-wrap items-end gap-2">
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                              Año
+                            </label>
+                            <input
+                              type="number"
+                              value={arqueoCompAnio}
+                              onChange={(e) => setArqueoCompAnio(e.target.value)}
+                              style={{ colorScheme: "light" }}
+                              className={`w-20 px-2 py-1 text-xs ${inputLight}`}
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                              Sem. desde
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="53"
+                              value={arqueoCompSemanaDesde}
+                              onChange={(e) => setArqueoCompSemanaDesde(e.target.value)}
+                              style={{ colorScheme: "light" }}
+                              className={`w-16 px-2 py-1 text-xs ${inputLight}`}
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                              Sem. hasta
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="53"
+                              value={arqueoCompSemanaHasta}
+                              onChange={(e) => setArqueoCompSemanaHasta(e.target.value)}
+                              style={{ colorScheme: "light" }}
+                              className={`w-16 px-2 py-1 text-xs ${inputLight}`}
+                            />
                           </div>
                           <button
                             type="button"
                             onClick={() => setMostrarComunicadoSemanal((v) => !v)}
-                            className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold whitespace-nowrap"
+                            className="px-2.5 py-1.5 rounded-lg bg-white border border-indigo-300 text-indigo-800 font-semibold hover:bg-indigo-50"
                           >
-                            {mostrarComunicadoSemanal
-                              ? "Ocultar Comunicado semanal"
-                              : "Rellenar Comunicado semanal"}
+                            {mostrarComunicadoSemanal ? "Ocultar Comunicado" : "Comunicado por Semana"}
                           </button>
                         </div>
                       </div>
-                      {mostrarComunicadoSemanal && (
-                        <div className="bg-white p-3.5 rounded-xl border border-slate-300 space-y-3">
-                          <div className="text-[11px] font-bold text-slate-800">
-                            Registro de Comunicado por Semanas (se suma automáticamente según año y rango del arqueo)
-                          </div>
-                          <form
-                            onSubmit={handleGuardarComunicadoSemanal}
-                            className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end"
-                          >
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                                Año
-                              </label>
-                              <input
-                                type="number"
-                                value={comSemAnio}
-                                onChange={(e) => setComSemAnio(e.target.value)}
-                                style={{ colorScheme: "light" }}
-                                className={`w-full px-2 py-1.5 text-xs ${inputLight}`}
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                                Semana (1-53)
-                              </label>
-                              <input
-                                type="number"
-                                min="1"
-                                max="53"
-                                value={comSemSemana}
-                                onChange={(e) => setComSemSemana(e.target.value)}
-                                style={{ colorScheme: "light" }}
-                                className={`w-full px-2 py-1.5 text-xs ${inputLight}`}
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                                Comunicado (€)
-                              </label>
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={comSemImporte}
-                                onChange={(e) => setComSemImporte(e.target.value)}
-                                placeholder="0.00"
-                                style={{ colorScheme: "light" }}
-                                className={`w-full px-2 py-1.5 text-xs text-right ${inputLight}`}
-                              />
-                            </div>
-                            <button
-                              type="submit"
-                              className="w-full py-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold"
-                            >
-                              Guardar
-                            </button>
-                          </form>
-                          {comunicadoSemanas.length === 0 ? (
-                            <div className="text-[11px] text-slate-400">
-                              No hay semanas de Comunicado guardadas todavía.
-                            </div>
-                          ) : (
-                            <div className="max-h-40 overflow-y-auto border rounded-lg">
-                              <table className="w-full text-[11px] text-left">
-                                <thead className="bg-slate-50 border-b uppercase text-slate-600">
-                                  <tr>
-                                    <th className="px-2.5 py-1.5">Año</th>
-                                    <th className="px-2.5 py-1.5">Semana</th>
-                                    <th className="px-2.5 py-1.5 text-right">Importe</th>
-                                    <th className="px-2.5 py-1.5 text-center">Acción</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y">
-                                  {comunicadoSemanas.map((row) => (
-                                    <tr key={row.id}>
-                                      <td className="px-2.5 py-1.5">{row.anio}</td>
-                                      <td className="px-2.5 py-1.5 font-semibold">S{row.semana}</td>
-                                      <td className="px-2.5 py-1.5 text-right font-bold text-slate-900">
-                                        {formatCurrency(row.importe)}
-                                      </td>
-                                      <td className="px-2.5 py-1.5 text-center">
-                                        <button
-                                          type="button"
-                                          onClick={() => handleEliminarComunicadoSemanal(row.id)}
-                                          className="p-1 text-rose-600 hover:bg-rose-50 rounded"
-                                          title="Eliminar"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 pt-1">
                         <div className="bg-white p-2.5 rounded-lg border">
-                          <span className="text-slate-500 block">
-                            Turnos ({formatCurrency(arqueoGlobalRango.ventasTurnosRango)}) + NI manual (
-                            {formatCurrency(arqueoGlobalRango.noInformadoManualRango)}) + Comunicado (
-                            {formatCurrency(arqueoGlobalRango.comunicadoManual)})
+                          <span className="text-[10px] text-slate-500 block">
+                            Ventas App + NI + Com.
                           </span>
-                          <strong className="text-slate-900 text-sm">
+                          <strong className="text-slate-900">
                             {formatCurrency(arqueoGlobalRango.sumaAppComparativa)}
                           </strong>
+                          <span className="text-[10px] text-slate-400 block">
+                            V:{formatCurrency(arqueoGlobalRango.ventasTurnosRango)} · NI:
+                            {formatCurrency(arqueoGlobalRango.noInformadoManualRango)} · C:
+                            {formatCurrency(arqueoGlobalRango.comunicadoManual)}
+                          </span>
                         </div>
                         <div className="bg-white p-2.5 rounded-lg border">
-                          <span className="text-slate-500 block">
-                            Comparativa Semanas ({arqueoCompAnio}, S{arqueoCompSemanaDesde}–S
-                            {arqueoCompSemanaHasta})
+                          <span className="text-[10px] text-slate-500 block">
+                            Ventas Comparativa ({arqueoCompAnio})
                           </span>
-                          <strong className="text-slate-900 text-sm">
+                          <strong className="text-slate-900">
                             {formatCurrency(arqueoGlobalRango.ventasComparativaSemanas)}
                           </strong>
                         </div>
-                        <div className="bg-white p-2.5 rounded-lg border">
-                          <span className="text-slate-500 block">
-                            {arqueoGlobalRango.comparativaDiferencia < 0
-                              ? "Pérdida en Comparativa"
-                              : "Ganancia en Comparativa"}
+                        <div className="bg-white p-2.5 rounded-lg border col-span-2 flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-slate-700">
+                            Diferencia Comparativa:
                           </span>
                           <strong
-                            className={`text-sm ${
+                            className={`text-sm font-extrabold ${
                               arqueoGlobalRango.comparativaDiferencia >= 0
                                 ? "text-emerald-700"
                                 : "text-rose-700"
@@ -5452,33 +5780,95 @@
                         </div>
                       </div>
 
-                      <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-xs space-y-1.5">
-                        <div className="font-bold text-amber-950">
-                          Control informativo (no resta en Arqueo Global ni en Acumulado Sorteos)
+                      {mostrarComunicadoSemanal && (
+                        <div className="bg-white rounded-xl border border-indigo-200 p-3 space-y-2.5">
+                          <form
+                            onSubmit={handleGuardarComunicadoSemanal}
+                            className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end"
+                          >
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                                Año
+                              </label>
+                              <input
+                                type="number"
+                                value={comSemAnio}
+                                onChange={(e) => setComSemAnio(e.target.value)}
+                                style={{ colorScheme: "light" }}
+                                className={`w-full px-2 py-1 text-xs ${inputLight}`}
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                                Semana (1-53)
+                              </label>
+                              <input
+                                type="number"
+                                min="1"
+                                max="53"
+                                value={comSemSemana}
+                                onChange={(e) => setComSemSemana(e.target.value)}
+                                style={{ colorScheme: "light" }}
+                                className={`w-full px-2 py-1 text-xs ${inputLight}`}
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                                Importe Comunicado (€)
+                              </label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={comSemImporte}
+                                onChange={(e) => setComSemImporte(e.target.value)}
+                                placeholder="0.00"
+                                style={{ colorScheme: "light" }}
+                                className={`w-full px-2 py-1 text-xs text-right ${inputLight}`}
+                              />
+                            </div>
+                            <button
+                              type="submit"
+                              className="py-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold"
+                            >
+                              Guardar Comunicado
+                            </button>
+                          </form>
+                          {comunicadoSemanas.length > 0 && (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-[11px] text-left">
+                                <thead className="bg-slate-50 border-b">
+                                  <tr>
+                                    <th className="px-2 py-1">Año</th>
+                                    <th className="px-2 py-1">Semana</th>
+                                    <th className="px-2 py-1 text-right">Importe</th>
+                                    <th className="px-2 py-1 text-center">Borrar</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y">
+                                  {comunicadoSemanas.map((r) => (
+                                    <tr key={r.id}>
+                                      <td className="px-2 py-1">{r.anio}</td>
+                                      <td className="px-2 py-1">S{r.semana}</td>
+                                      <td className="px-2 py-1 text-right font-bold">
+                                        {formatCurrency(r.importe)}
+                                      </td>
+                                      <td className="px-2 py-1 text-center">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleEliminarComunicadoSemanal(r.id)}
+                                          className="text-rose-600 hover:underline font-semibold"
+                                        >
+                                          Borrar
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <div className="bg-white p-2.5 rounded-lg border border-amber-200/80">
-                            <span className="text-slate-500 block">No Informado (descuadres caja)</span>
-                            <strong className="text-amber-900">
-                              {formatCurrency(arqueoGlobalRango.totalNoInformadoCajas)}
-                            </strong>
-                          </div>
-                          <div className="bg-white p-2.5 rounded-lg border border-amber-200/80">
-                            <span className="text-slate-500 block">Pufos sin pasar por terminal</span>
-                            <strong className="text-amber-900">
-                              {formatCurrency(arqueoGlobalRango.totalSinPasarTerminal)}
-                            </strong>
-                          </div>
-                          <div className="bg-white p-2.5 rounded-lg border border-amber-200/80">
-                            <span className="text-slate-500 block">
-                              Dif. (+) Solo Lotería vs Envíos (Cierres)
-                            </span>
-                            <strong className="text-amber-900">
-                              {formatCurrency(Math.max(0, resumenEnviosPersonas.diferencia))}
-                            </strong>
-                          </div>
-                        </div>
-                      </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -5488,65 +5878,57 @@
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b pb-3">
                       <div>
                         <h3 className="text-lg font-bold text-slate-900">
-                          Comparativa Anual por Semanas (Ventas y Facturación)
+                          Comparativa Anual de Ventas y Facturación (por Semanas)
                         </h3>
                         <p className="text-xs text-slate-500">
-                          Registro puntual por semana para comparar frente a años anteriores y frente a la media.
+                          Compara cada semana con el año anterior y con la media histórica de esa semana.
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <label className="font-semibold text-slate-600">Año base:</label>
-                        <select
+                        <input
+                          type="number"
                           value={cmpAnioBase}
                           onChange={(e) => setCmpAnioBase(e.target.value)}
                           style={{ colorScheme: "light" }}
-                          className={`px-2.5 py-1.5 ${inputLight}`}
-                        >
-                          {comparativaResumen.anios.map((a) => (
-                            <option key={a} value={a}>
-                              {a}
-                            </option>
-                          ))}
-                        </select>
+                          className={`w-24 px-2.5 py-1.5 text-xs font-semibold ${inputLight}`}
+                        />
                         <label className="font-semibold text-slate-600">Comparar con:</label>
-                        <select
+                        <input
+                          type="number"
                           value={cmpAnioComparar}
                           onChange={(e) => setCmpAnioComparar(e.target.value)}
                           style={{ colorScheme: "light" }}
-                          className={`px-2.5 py-1.5 ${inputLight}`}
-                        >
-                          {comparativaResumen.anios.map((a) => (
-                            <option key={a} value={a}>
-                              {a}
-                            </option>
-                          ))}
-                        </select>
+                          className={`w-24 px-2.5 py-1.5 text-xs font-semibold ${inputLight}`}
+                        />
+                        <label className="font-semibold text-slate-600">Sem. desde:</label>
                         <input
                           type="number"
                           min="1"
                           max="53"
                           value={cmpSemanaDesde}
                           onChange={(e) => setCmpSemanaDesde(e.target.value)}
-                          placeholder="Sem. desde"
+                          placeholder="1"
                           style={{ colorScheme: "light" }}
-                          className={`w-24 px-2 py-1.5 ${inputLight}`}
+                          className={`w-16 px-2 py-1.5 text-xs text-center ${inputLight}`}
                         />
+                        <label className="font-semibold text-slate-600">hasta:</label>
                         <input
                           type="number"
                           min="1"
                           max="53"
                           value={cmpSemanaHasta}
                           onChange={(e) => setCmpSemanaHasta(e.target.value)}
-                          placeholder="Sem. hasta"
+                          placeholder="53"
                           style={{ colorScheme: "light" }}
-                          className={`w-24 px-2 py-1.5 ${inputLight}`}
+                          className={`w-16 px-2 py-1.5 text-xs text-center ${inputLight}`}
                         />
                       </div>
                     </div>
 
                     <form
                       onSubmit={handleGuardarSemanaComparativa}
-                      className="grid grid-cols-2 sm:grid-cols-5 gap-3 items-end bg-slate-50 p-3.5 rounded-xl border"
+                      className="grid grid-cols-2 sm:grid-cols-5 gap-3 items-end bg-slate-50 p-4 rounded-xl border"
                     >
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -5557,7 +5939,7 @@
                           value={cmpAnio}
                           onChange={(e) => setCmpAnio(e.target.value)}
                           style={{ colorScheme: "light" }}
-                          className={`w-full px-2.5 py-1.5 text-xs ${inputLight}`}
+                          className={`w-full px-3 py-2 text-xs ${inputLight}`}
                         />
                       </div>
                       <div>
@@ -5571,7 +5953,7 @@
                           value={cmpSemana}
                           onChange={(e) => setCmpSemana(e.target.value)}
                           style={{ colorScheme: "light" }}
-                          className={`w-full px-2.5 py-1.5 text-xs ${inputLight}`}
+                          className={`w-full px-3 py-2 text-xs ${inputLight}`}
                         />
                       </div>
                       <div>
@@ -5585,7 +5967,7 @@
                           onChange={(e) => setCmpVentas(e.target.value)}
                           placeholder="0.00"
                           style={{ colorScheme: "light" }}
-                          className={`w-full px-2.5 py-1.5 text-xs text-right ${inputLight}`}
+                          className={`w-full px-3 py-2 text-xs text-right ${inputLight}`}
                         />
                       </div>
                       <div>
@@ -5599,55 +5981,63 @@
                           onChange={(e) => setCmpFacturacion(e.target.value)}
                           placeholder="0.00"
                           style={{ colorScheme: "light" }}
-                          className={`w-full px-2.5 py-1.5 text-xs text-right ${inputLight}`}
+                          className={`w-full px-3 py-2 text-xs text-right ${inputLight}`}
                         />
                       </div>
                       <button
                         type="submit"
-                        className="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold"
+                        className="col-span-2 sm:col-span-1 w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1"
                       >
-                        Guardar Semana
+                        <Plus className="w-4 h-4" /> Guardar Sem.
                       </button>
                     </form>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                      <div className="p-3 rounded-xl bg-slate-50 border">
-                        <span className="text-slate-500 block">Ventas {cmpAnioBase}</span>
-                        <strong className="text-sm text-slate-900">
-                          {formatCurrency(comparativaResumen.totalBaseVentas)}
-                        </strong>
-                      </div>
-                      <div className="p-3 rounded-xl bg-slate-50 border">
-                        <span className="text-slate-500 block">Dif. Ventas vs {cmpAnioComparar}</span>
-                        <strong
-                          className={`text-sm ${
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between">
+                        <div>
+                          <div className="text-indigo-700 font-semibold">
+                            Total Ventas ({cmpAnioBase} vs {cmpAnioComparar})
+                          </div>
+                          <div className="text-base font-extrabold text-slate-900">
+                            {formatCurrency(comparativaResumen.totalBaseVentas)}{" "}
+                            <span className="text-xs font-medium text-slate-500">
+                              vs {formatCurrency(comparativaResumen.totalCompVentas)}
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-full font-bold ${
                             comparativaResumen.diffTotalVentas >= 0
-                              ? "text-emerald-700"
-                              : "text-rose-700"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-rose-100 text-rose-800"
                           }`}
                         >
                           {comparativaResumen.diffTotalVentas >= 0 ? "+" : ""}
                           {formatCurrency(comparativaResumen.diffTotalVentas)}
-                        </strong>
+                        </span>
                       </div>
-                      <div className="p-3 rounded-xl bg-slate-50 border">
-                        <span className="text-slate-500 block">Facturación {cmpAnioBase}</span>
-                        <strong className="text-sm text-slate-900">
-                          {formatCurrency(comparativaResumen.totalBaseFact)}
-                        </strong>
-                      </div>
-                      <div className="p-3 rounded-xl bg-slate-50 border">
-                        <span className="text-slate-500 block">Dif. Fact. vs {cmpAnioComparar}</span>
-                        <strong
-                          className={`text-sm ${
+                      <div className="p-3.5 rounded-xl bg-slate-50 border flex items-center justify-between">
+                        <div>
+                          <div className="text-slate-600 font-semibold">
+                            Total Facturación ({cmpAnioBase} vs {cmpAnioComparar})
+                          </div>
+                          <div className="text-base font-extrabold text-slate-900">
+                            {formatCurrency(comparativaResumen.totalBaseFact)}{" "}
+                            <span className="text-xs font-medium text-slate-500">
+                              vs {formatCurrency(comparativaResumen.totalCompFact)}
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-full font-bold ${
                             comparativaResumen.diffTotalFact >= 0
-                              ? "text-emerald-700"
-                              : "text-rose-700"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-rose-100 text-rose-800"
                           }`}
                         >
                           {comparativaResumen.diffTotalFact >= 0 ? "+" : ""}
                           {formatCurrency(comparativaResumen.diffTotalFact)}
-                        </strong>
+                        </span>
                       </div>
                     </div>
 
@@ -5657,13 +6047,11 @@
                           <tr>
                             <th className="px-3 py-2.5">Semana</th>
                             <th className="px-3 py-2.5 text-right">Ventas {cmpAnioBase}</th>
-                            <th className="px-3 py-2.5 text-right">vs {cmpAnioComparar}</th>
-                            <th className="px-3 py-2.5 text-right">Media Ventas</th>
-                            <th className="px-3 py-2.5 text-right">vs Media</th>
+                            <th className="px-3 py-2.5 text-right">Dif. Ventas vs {cmpAnioComparar}</th>
+                            <th className="px-3 py-2.5 text-right">Dif. Ventas vs Media</th>
                             <th className="px-3 py-2.5 text-right">Fact. {cmpAnioBase}</th>
-                            <th className="px-3 py-2.5 text-right">vs {cmpAnioComparar}</th>
-                            <th className="px-3 py-2.5 text-right">Media Fact.</th>
-                            <th className="px-3 py-2.5 text-right">vs Media</th>
+                            <th className="px-3 py-2.5 text-right">Dif. Fact. vs {cmpAnioComparar}</th>
+                            <th className="px-3 py-2.5 text-right">Dif. Fact. vs Media</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y">
@@ -5681,11 +6069,8 @@
                                 {r.diffVentasAnio >= 0 ? "+" : ""}
                                 {formatCurrency(r.diffVentasAnio)}
                               </td>
-                              <td className="px-3 py-2 text-right text-slate-600">
-                                {formatCurrency(r.mediaVentas)}
-                              </td>
                               <td
-                                className={`px-3 py-2 text-right font-semibold ${
+                                className={`px-3 py-2 text-right ${
                                   r.diffVentasMedia >= 0 ? "text-emerald-700" : "text-rose-700"
                                 }`}
                               >
@@ -5703,11 +6088,8 @@
                                 {r.diffFactAnio >= 0 ? "+" : ""}
                                 {formatCurrency(r.diffFactAnio)}
                               </td>
-                              <td className="px-3 py-2 text-right text-slate-600">
-                                {formatCurrency(r.mediaFact)}
-                              </td>
                               <td
-                                className={`px-3 py-2 text-right font-semibold ${
+                                className={`px-3 py-2 text-right ${
                                   r.diffFactMedia >= 0 ? "text-emerald-700" : "text-rose-700"
                                 }`}
                               >
@@ -5722,26 +6104,26 @@
                   </div>
                 )}
 
-                <div className="bg-white rounded-2xl border p-5 shadow-sm grid grid-cols-1 sm:grid-cols-4 gap-4">
+                <div className="bg-white rounded-2xl border p-4 shadow-sm grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <input
                     type="date"
                     value={informeInicio}
                     onChange={(e) => setInformeInicio(e.target.value)}
                     style={{ colorScheme: "light" }}
-                    className={`px-3 py-2 text-xs ${inputLight}`}
+                    className={`px-3 py-2 text-sm ${inputLight}`}
                   />
                   <input
                     type="date"
                     value={informeFin}
                     onChange={(e) => setInformeFin(e.target.value)}
                     style={{ colorScheme: "light" }}
-                    className={`px-3 py-2 text-xs ${inputLight}`}
+                    className={`px-3 py-2 text-sm ${inputLight}`}
                   />
                   <select
                     value={informeTurno}
                     onChange={(e) => setInformeTurno(e.target.value)}
                     style={{ colorScheme: "light" }}
-                    className={`px-3 py-2 text-xs ${inputLight}`}
+                    className={`px-3 py-2 text-sm ${inputLight}`}
                   >
                     <option value="todos">Todos los turnos</option>
                     {TURNOS.map((t) => (
@@ -5754,7 +6136,7 @@
                     value={informeEstado}
                     onChange={(e) => setInformeEstado(e.target.value)}
                     style={{ colorScheme: "light" }}
-                    className={`px-3 py-2 text-xs ${inputLight}`}
+                    className={`px-3 py-2 text-sm ${inputLight}`}
                   >
                     <option value="todos">Todos los estados</option>
                     <option value="CUADRA">CUADRA</option>
@@ -5763,114 +6145,100 @@
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="bg-white p-4 rounded-2xl border">
-                    <div className="text-xs text-slate-500">Sobras</div>
-                    <div className="text-xl font-bold text-emerald-700">
+                    <div className="text-xs text-slate-500">Total Sobras</div>
+                    <div className="text-xl font-extrabold text-emerald-700">
                       {formatCurrency(resumenInforme.sobras)}
                     </div>
                   </div>
                   <div className="bg-white p-4 rounded-2xl border">
-                    <div className="text-xs text-slate-500">Faltas</div>
-                    <div className="text-xl font-bold text-rose-700">
+                    <div className="text-xs text-slate-500">Total Faltas</div>
+                    <div className="text-xl font-extrabold text-rose-700">
                       {formatCurrency(resumenInforme.faltas)}
                     </div>
                   </div>
                   <div className="bg-white p-4 rounded-2xl border">
-                    <div className="text-xs text-slate-500">Ventas</div>
-                    <div className="text-xl font-bold text-slate-900">
+                    <div className="text-xs text-slate-500">Ventas Filtradas</div>
+                    <div className="text-xl font-extrabold text-slate-900">
                       {formatCurrency(resumenInforme.ventas)}
-                    </div>
-                  </div>
-                  <div className="bg-white p-4 rounded-2xl border">
-                    <div className="text-xs text-slate-500">Descuadre Neto</div>
-                    <div className="text-xl font-bold text-indigo-700">
-                      {formatCurrency(resumenInforme.descuadreNeto)}
                     </div>
                   </div>
                 </div>
 
                 <div className="bg-white rounded-2xl border shadow-sm overflow-hidden">
-                  <div className="p-4 border-b font-bold text-sm">
-                    Cierres de Caja Guardados ({cierresFiltrados.length})
-                    <span className="text-xs font-normal text-slate-500 ml-2">
-                      (Haz clic en una fila para ver el detalle completo)
-                    </span>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-slate-50 uppercase border-b">
-                        <tr>
-                          <th className="px-4 py-3">Fecha</th>
-                          <th className="px-4 py-3">Turno</th>
-                          <th className="px-4 py-3 text-right">Ventas</th>
-                          <th className="px-4 py-3 text-right">TPV</th>
-                          <th className="px-4 py-3 text-right">Ticket</th>
-                          <th className="px-4 py-3 text-right">Resultado</th>
-                          <th className="px-4 py-3 text-right">Diferencia</th>
-                          <th className="px-4 py-3 text-center">Estado</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y">
-                        {cierresFiltrados.map((c) => {
-                          const isExpanded = expandedCierreId === c.id;
-                          return (
-                            <React.Fragment key={c.id}>
-                              <tr
-                                onClick={() => setExpandedCierreId(isExpanded ? null : c.id)}
-                                className={`cursor-pointer transition-colors ${
-                                  isExpanded ? "bg-indigo-50/70" : "hover:bg-slate-50"
-                                }`}
-                              >
-                                <td className="px-4 py-2.5 font-medium">
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <ChevronRight
-                                      className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
-                                        isExpanded ? "rotate-90 text-indigo-600" : ""
-                                      }`}
-                                    />
-                                    {c.fecha}
-                                  </span>
-                                </td>
-                                <td className="px-4 py-2.5 capitalize">{c.turno}</td>
-                                <td className="px-4 py-2.5 text-right">{formatCurrency(c.ventas)}</td>
-                                <td className="px-4 py-2.5 text-right">{formatCurrency(c.tpv)}</td>
-                                <td className="px-4 py-2.5 text-right">
-                                  {formatCurrency(c.ticketCaja)}
-                                </td>
-                                <td className="px-4 py-2.5 text-right font-semibold">
-                                  {formatCurrency(c.resultadoDia)}
-                                </td>
-                                <td className="px-4 py-2.5 text-right font-bold">
-                                  {formatCurrency(c.diferencia)}
-                                </td>
-                                <td className="px-4 py-2.5 text-center">
-                                  <span
-                                    className={`px-2 py-0.5 rounded-full font-bold ${
-                                      c.estado === "CUADRA"
-                                        ? "bg-blue-100 text-blue-800"
-                                        : c.estado === "SOBRA"
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : "bg-rose-100 text-rose-800"
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 uppercase border-b">
+                      <tr>
+                        <th className="px-4 py-3">Fecha</th>
+                        <th className="px-4 py-3">Turno</th>
+                        <th className="px-4 py-3 text-right">Ventas</th>
+                        <th className="px-4 py-3 text-right">Resultado</th>
+                        <th className="px-4 py-3 text-right">Diferencia</th>
+                        <th className="px-4 py-3 text-center">Estado</th>
+                        <th className="px-4 py-3 text-right">Stock Resultante</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {cierresFiltrados.map((c) => {
+                        const isExpanded = expandedCierreId === c.id;
+                        return (
+                          <React.Fragment key={c.id}>
+                            <tr
+                              onClick={() => setExpandedCierreId(isExpanded ? null : c.id)}
+                              className="cursor-pointer hover:bg-slate-50"
+                            >
+                              <td className="px-4 py-3 font-medium">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <ChevronRight
+                                    className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                                      isExpanded ? "rotate-90" : ""
                                     }`}
-                                  >
-                                    {c.estado}
-                                  </span>
+                                  />
+                                  {c.fecha}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 capitalize">{c.turno}</td>
+                              <td className="px-4 py-3 text-right">{formatCurrency(c.ventas)}</td>
+                              <td className="px-4 py-3 text-right font-semibold">
+                                {formatCurrency(c.resultadoDia)}
+                              </td>
+                              <td className="px-4 py-3 text-right font-bold">
+                                {formatCurrency(c.diferencia)}
+                              </td>
+                              <td className="px-4 py-3 text-center">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full font-bold ${
+                                    c.estado === "CUADRA"
+                                      ? "bg-blue-100 text-blue-800"
+                                      : c.estado === "SOBRA"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-rose-100 text-rose-800"
+                                  }`}
+                                >
+                                  {c.estado}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-right font-semibold">
+                                {c.stockResultante
+                                  ? formatCurrency(
+                                      c.stockResultante.billetes + c.stockResultante.monedas
+                                    )
+                                  : "—"}
+                              </td>
+                            </tr>
+                            {isExpanded && (
+                              <tr>
+                                <td colSpan="7" className="p-0">
+                                  {renderDetalleCierre(c)}
                                 </td>
                               </tr>
-                              {isExpanded && (
-                                <tr>
-                                  <td colSpan="8" className="p-0">
-                                    {renderDetalleCierre(c)}
-                                  </td>
-                                </tr>
-                              )}
-                            </React.Fragment>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             )}
@@ -5880,52 +6248,51 @@
                 <div>
                   <h2 className="text-2xl font-bold text-slate-900">Histórico Global Editable</h2>
                   <p className="text-sm text-slate-500">
-                    Todos los movimientos unificados. Al editar un apunte se recalculan cierres, stock, pufos o depósitos.
+                    Consulta y edita cualquier apunte de caja, pufos, envíos o no informado.
                   </p>
                 </div>
 
                 <div className="bg-white rounded-2xl border p-4 shadow-sm grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="relative">
-                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={histSearch}
-                      onChange={(e) => setHistSearch(e.target.value)}
-                      placeholder="Buscar concepto, tipo o turno..."
-                      style={{ colorScheme: "light" }}
-                      className={`w-full pl-9 pr-3 py-2 text-xs ${inputLight}`}
-                    />
-                  </div>
+                  <input
+                    value={histSearch}
+                    onChange={(e) => setHistSearch(e.target.value)}
+                    placeholder="Buscar concepto, tipo o detalle..."
+                    style={{ colorScheme: "light" }}
+                    className={`px-3 py-2 text-sm ${inputLight}`}
+                  />
                   <input
                     type="date"
                     value={histFecha}
                     onChange={(e) => setHistFecha(e.target.value)}
                     style={{ colorScheme: "light" }}
-                    className={`px-3 py-2 text-xs ${inputLight}`}
+                    className={`px-3 py-2 text-sm ${inputLight}`}
                   />
                   <select
                     value={histTipo}
                     onChange={(e) => setHistTipo(e.target.value)}
                     style={{ colorScheme: "light" }}
-                    className={`px-3 py-2 text-xs ${inputLight}`}
+                    className={`px-3 py-2 text-sm ${inputLight}`}
                   >
                     <option value="todos">Todos los tipos</option>
-                    {Array.from(new Set(historicoUnificado.map((x) => x.tipo))).map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
+                    <option value="Cierre de Caja">Cierre de Caja</option>
+                    <option value="Arqueo de Caja">Arqueo de Caja</option>
+                    <option value="Arqueo Abonado Atrasado">Arqueo Abonado Atrasado</option>
+                    <option value="Retirada Cajero">Retirada Cajero</option>
+                    <option value="Traspaso entre Turnos">Traspaso entre Turnos</option>
+                    <option value="Cambio de Efectivo">Cambio de Efectivo</option>
+                    <option value="Envío">Envío</option>
+                    <option value="No Informado">No Informado</option>
                   </select>
                 </div>
 
                 {editingHistItem && (
                   <form
                     onSubmit={handleSaveHistEdit}
-                    className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-5 shadow-sm space-y-4"
+                    className="bg-amber-50 border border-amber-300 rounded-2xl p-5 shadow-sm space-y-4"
                   >
                     <div className="flex items-center justify-between">
                       <h3 className="text-sm font-bold text-amber-900">
-                        Editando: {editingHistItem.tipo} ({editingHistItem.turno})
+                        Editando apunte: {editingHistItem.tipo}
                       </h3>
                       <button
                         type="button"
@@ -5937,95 +6304,403 @@
                     </div>
 
                     {editingHistItem._source === "movimiento" &&
-                    editingHistItem._orig.tipo === "Cierre de Caja" &&
-                    editingHistItem._orig.cierreId ? (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">Fecha</label>
-                          <input
-                            type="date"
-                            value={editingHistItem.fecha}
-                            onChange={(e) =>
-                              setEditingHistItem({ ...editingHistItem, fecha: e.target.value })
-                            }
-                            style={{ colorScheme: "light" }}
-                            className={`w-full px-2.5 py-1.5 ${inputLight}`}
-                          />
-                        </div>
-                        {[
-                          ["Billetes empiezas", "bEmpiezas"],
-                          ["Monedas empiezas", "mEmpiezas"],
-                          ["Billetes terminas", "bTerminas"],
-                          ["Monedas terminas", "mTerminas"],
-                          ["TPV (€)", "tpv"],
-                          ["Ticket (€)", "ticketCaja"],
-                          ["Ventas (€)", "ventas"],
-                          ["Total Sobra", "totalMotivosSobra"],
-                          ["Total Falta", "totalMotivosFalta"]
-                        ].map(([lbl, key]) => (
-                          <div key={key}>
-                            <label className="block font-semibold text-slate-700 mb-1">{lbl}</label>
+                    editingHistItem._orig?.tipo === "Cierre de Caja" ? (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                              Fecha
+                            </label>
+                            <input
+                              type="date"
+                              value={editingHistItem.fecha}
+                              onChange={(e) =>
+                                setEditingHistItem({ ...editingHistItem, fecha: e.target.value })
+                              }
+                              style={{ colorScheme: "light" }}
+                              className={`w-full px-3 py-2 text-xs ${inputLight}`}
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                              Turno
+                            </label>
+                            <select
+                              value={editingHistItem.turno || "mañana"}
+                              onChange={(e) =>
+                                setEditingHistItem({ ...editingHistItem, turno: e.target.value })
+                              }
+                              style={{ colorScheme: "light" }}
+                              className={`w-full px-3 py-2 text-xs ${inputLight}`}
+                            >
+                              {TURNOS.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                              Ventas (€)
+                            </label>
                             <input
                               type="number"
                               step="0.01"
-                              value={editingHistItem[key] ?? 0}
+                              value={editingHistItem.ventas}
                               onChange={(e) =>
-                                setEditingHistItem({ ...editingHistItem, [key]: e.target.value })
+                                setEditingHistItem({ ...editingHistItem, ventas: e.target.value })
                               }
                               style={{ colorScheme: "light" }}
-                              className={`w-full px-2.5 py-1.5 text-right ${inputLight}`}
+                              className={`w-full px-3 py-2 text-xs text-right ${inputLight}`}
                             />
                           </div>
-                        ))}
+                          <div>
+                            <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                              TPV (€)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={editingHistItem.tpv}
+                              onChange={(e) =>
+                                setEditingHistItem({ ...editingHistItem, tpv: e.target.value })
+                              }
+                              style={{ colorScheme: "light" }}
+                              className={`w-full px-3 py-2 text-xs text-right ${inputLight}`}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                          {[
+                            ["Billetes empiezas", "bEmpiezas"],
+                            ["Monedas empiezas", "mEmpiezas"],
+                            ["Billetes terminas", "bTerminas"],
+                            ["Monedas terminas", "mTerminas"],
+                            ["Ticket caja", "ticketCaja"]
+                          ].map(([lbl, key]) => (
+                            <div key={key}>
+                              <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                                {lbl}
+                              </label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={editingHistItem[key]}
+                                onChange={(e) =>
+                                  setEditingHistItem({ ...editingHistItem, [key]: e.target.value })
+                                }
+                                style={{ colorScheme: "light" }}
+                                className={`w-full px-3 py-2 text-xs text-right ${inputLight}`}
+                              />
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="bg-white rounded-xl border border-amber-200 p-4 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-slate-900">
+                              Motivos de descuadre y pufos del cierre
+                            </span>
+                            <div className="flex bg-slate-100 p-1 rounded-lg">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingHistItem({ ...editingHistItem, tieneDescuadre: false })
+                                }
+                                className={`px-3 py-1 rounded-md text-xs font-semibold ${
+                                  !editingHistItem.tieneDescuadre
+                                    ? "bg-white text-slate-900 shadow"
+                                    : "text-slate-500"
+                                }`}
+                              >
+                                No
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingHistItem({ ...editingHistItem, tieneDescuadre: true })
+                                }
+                                className={`px-3 py-1 rounded-md text-xs font-semibold ${
+                                  editingHistItem.tieneDescuadre
+                                    ? "bg-indigo-600 text-white shadow"
+                                    : "text-slate-500"
+                                }`}
+                              >
+                                Sí
+                              </button>
+                            </div>
+                          </div>
+
+                          {editingHistItem.tieneDescuadre && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2 border-t border-slate-100">
+                              <div className="space-y-2.5">
+                                <h4 className="text-xs font-bold uppercase text-emerald-700">
+                                  Va a sobrar (resta)
+                                </h4>
+                                {motivosSobraLista.map((m) => {
+                                  const setListForKey = (key, updater) =>
+                                    setEditingHistItem((prev) => ({
+                                      ...prev,
+                                      [key]: updater(prev[key] || [])
+                                    }));
+                                  return (
+                                    <div key={m} className="space-y-1">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <label className="text-xs text-slate-600 flex-1">{m}</label>
+                                        {![
+                                          "Devolución de ventas pufo",
+                                          "Pago de pufos",
+                                          "Premios abonados / de pufos"
+                                        ].includes(m) && (
+                                          <input
+                                            type="number"
+                                            step="0.01"
+                                            placeholder="0.00"
+                                            value={(editingHistItem.motivosSobra || {})[m] || ""}
+                                            onChange={(e) =>
+                                              setEditingHistItem((prev) => ({
+                                                ...prev,
+                                                motivosSobra: {
+                                                  ...(prev.motivosSobra || {}),
+                                                  [m]: e.target.value
+                                                }
+                                              }))
+                                            }
+                                            style={{ colorScheme: "light" }}
+                                            className={`w-28 px-2.5 py-1.5 text-xs text-right ${inputLight}`}
+                                          />
+                                        )}
+                                      </div>
+                                      {m === "Devolución de ventas pufo" &&
+                                        renderLineItemsEditor(
+                                          "Devolución ventas pufo",
+                                          editingHistItem.devolucionesPufoItems || [],
+                                          (u) => setListForKey("devolucionesPufoItems", u),
+                                          "bg-emerald-50/70 border-emerald-200"
+                                        )}
+                                      {m === "Pago de pufos" &&
+                                        renderLineItemsEditor(
+                                          "Pago de pufos",
+                                          editingHistItem.pagosPufoItems || [],
+                                          (u) => setListForKey("pagosPufoItems", u),
+                                          "bg-emerald-50/70 border-emerald-200",
+                                          true
+                                        )}
+                                      {m === "Premios abonados / de pufos" &&
+                                        renderLineItemsEditor(
+                                          "Premios abonados / de pufos",
+                                          editingHistItem.premiosAbonadosItems || [],
+                                          (u) => setListForKey("premiosAbonadosItems", u),
+                                          "bg-emerald-50/70 border-emerald-200"
+                                        )}
+                                    </div>
+                                  );
+                                })}
+                                <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-2.5 space-y-1.5">
+                                  <label className="block text-[11px] font-bold text-emerald-800 uppercase">
+                                    Motivo puntual (texto libre)
+                                  </label>
+                                  <div className="flex items-center gap-2">
+                                    <input
+                                      type="text"
+                                      value={editingHistItem.motivoLibreSobraTexto || ""}
+                                      onChange={(e) =>
+                                        setEditingHistItem({
+                                          ...editingHistItem,
+                                          motivoLibreSobraTexto: e.target.value
+                                        })
+                                      }
+                                      placeholder="Motivo puntual de sobra..."
+                                      style={{ colorScheme: "light" }}
+                                      className={`flex-1 px-2.5 py-1.5 text-xs ${inputLight}`}
+                                    />
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      placeholder="0.00"
+                                      value={editingHistItem.motivoLibreSobraImporte || ""}
+                                      onChange={(e) =>
+                                        setEditingHistItem({
+                                          ...editingHistItem,
+                                          motivoLibreSobraImporte: e.target.value
+                                        })
+                                      }
+                                      style={{ colorScheme: "light" }}
+                                      className={`w-24 px-2.5 py-1.5 text-xs text-right ${inputLight}`}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="space-y-2.5">
+                                <h4 className="text-xs font-bold uppercase text-rose-700">
+                                  Va a faltar (suma)
+                                </h4>
+                                {motivosFaltaLista.map((m) => {
+                                  const setListForKey = (key, updater) =>
+                                    setEditingHistItem((prev) => ({
+                                      ...prev,
+                                      [key]: updater(prev[key] || [])
+                                    }));
+                                  return (
+                                    <div key={m} className="space-y-1">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <label className="text-xs text-slate-600 flex-1">{m}</label>
+                                        {m !== "Pufo vendido" && (
+                                          <input
+                                            type="number"
+                                            step="0.01"
+                                            placeholder="0.00"
+                                            value={(editingHistItem.motivosFalta || {})[m] || ""}
+                                            onChange={(e) =>
+                                              setEditingHistItem((prev) => ({
+                                                ...prev,
+                                                motivosFalta: {
+                                                  ...(prev.motivosFalta || {}),
+                                                  [m]: e.target.value
+                                                }
+                                              }))
+                                            }
+                                            style={{ colorScheme: "light" }}
+                                            className={`w-28 px-2.5 py-1.5 text-xs text-right ${inputLight}`}
+                                          />
+                                        )}
+                                      </div>
+                                      {m === "Envíos" &&
+                                        (parseFloat((editingHistItem.motivosFalta || {})["Envíos"]) ||
+                                          0) > 0 && (
+                                          <input
+                                            type="text"
+                                            value={editingHistItem.envioDetalle || ""}
+                                            onChange={(e) =>
+                                              setEditingHistItem({
+                                                ...editingHistItem,
+                                                envioDetalle: e.target.value
+                                              })
+                                            }
+                                            placeholder="Detalle/Destinatario del envío..."
+                                            style={{ colorScheme: "light" }}
+                                            className="w-full px-2.5 py-1 rounded-lg bg-amber-50 text-slate-900 border border-amber-200 text-xs"
+                                          />
+                                        )}
+                                      {m === "Pufo vendido" &&
+                                        renderLineItemsEditor(
+                                          "Pufo vendido",
+                                          editingHistItem.pufosVendidosItems || [],
+                                          (u) => setListForKey("pufosVendidosItems", u),
+                                          "bg-rose-50/70 border-rose-200"
+                                        )}
+                                    </div>
+                                  );
+                                })}
+                                <div className="bg-rose-50/50 border border-rose-200 rounded-xl p-2.5 space-y-1.5">
+                                  <label className="block text-[11px] font-bold text-rose-800 uppercase">
+                                    Motivo puntual (texto libre)
+                                  </label>
+                                  <div className="flex items-center gap-2">
+                                    <input
+                                      type="text"
+                                      value={editingHistItem.motivoLibreFaltaTexto || ""}
+                                      onChange={(e) =>
+                                        setEditingHistItem({
+                                          ...editingHistItem,
+                                          motivoLibreFaltaTexto: e.target.value
+                                        })
+                                      }
+                                      placeholder="Motivo puntual de falta..."
+                                      style={{ colorScheme: "light" }}
+                                      className={`flex-1 px-2.5 py-1.5 text-xs ${inputLight}`}
+                                    />
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      placeholder="0.00"
+                                      value={editingHistItem.motivoLibreFaltaImporte || ""}
+                                      onChange={(e) =>
+                                        setEditingHistItem({
+                                          ...editingHistItem,
+                                          motivoLibreFaltaImporte: e.target.value
+                                        })
+                                      }
+                                      style={{ colorScheme: "light" }}
+                                      className={`w-24 px-2.5 py-1.5 text-xs text-right ${inputLight}`}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {editingHistCalculo && (
+                          <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-xl border border-amber-200 px-4 py-2.5 text-xs">
+                            <span>
+                              Sobra: <strong className="text-emerald-700">-{formatCurrency(editingHistCalculo.totalSobra)}</strong>{" "}
+                              · Falta: <strong className="text-rose-700">+{formatCurrency(editingHistCalculo.totalFalta)}</strong>
+                            </span>
+                            <span>
+                              Resultado: <strong>{formatCurrency(editingHistCalculo.resultadoDia)}</strong>{" "}
+                              · Dif:{" "}
+                              <strong>
+                                {editingHistCalculo.diferencia >= 0 ? "+" : ""}
+                                {formatCurrency(editingHistCalculo.diferencia)}
+                              </strong>{" "}
+                              <span className="ml-1 px-2 py-0.5 rounded-full bg-slate-900 text-white font-bold">
+                                {editingHistCalculo.estado}
+                              </span>
+                            </span>
+                          </div>
+                        )}
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">Fecha</label>
-                          <input
-                            type="date"
-                            value={editingHistItem.fecha}
-                            onChange={(e) =>
-                              setEditingHistItem({ ...editingHistItem, fecha: e.target.value })
-                            }
-                            style={{ colorScheme: "light" }}
-                            className={`w-full px-2.5 py-1.5 ${inputLight}`}
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <label className="block font-semibold text-slate-700 mb-1">Concepto</label>
-                          <input
-                            type="text"
-                            value={editingHistItem.concepto}
-                            onChange={(e) =>
-                              setEditingHistItem({ ...editingHistItem, concepto: e.target.value })
-                            }
-                            style={{ colorScheme: "light" }}
-                            className={`w-full px-2.5 py-1.5 ${inputLight}`}
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">Importe (€)</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={editingHistItem.importe}
-                            onChange={(e) =>
-                              setEditingHistItem({ ...editingHistItem, importe: e.target.value })
-                            }
-                            style={{ colorScheme: "light" }}
-                            className={`w-full px-2.5 py-1.5 text-right ${inputLight}`}
-                          />
-                        </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                        <input
+                          type="date"
+                          value={editingHistItem.fecha}
+                          onChange={(e) =>
+                            setEditingHistItem({ ...editingHistItem, fecha: e.target.value })
+                          }
+                          style={{ colorScheme: "light" }}
+                          className={`px-3 py-2 text-xs ${inputLight}`}
+                        />
+                        <input
+                          value={editingHistItem.concepto}
+                          onChange={(e) =>
+                            setEditingHistItem({ ...editingHistItem, concepto: e.target.value })
+                          }
+                          style={{ colorScheme: "light" }}
+                          className={`px-3 py-2 text-xs ${inputLight}`}
+                        />
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editingHistItem.importe}
+                          onChange={(e) =>
+                            setEditingHistItem({ ...editingHistItem, importe: e.target.value })
+                          }
+                          style={{ colorScheme: "light" }}
+                          className={`px-3 py-2 text-xs text-right ${inputLight}`}
+                        />
+                        <input
+                          value={editingHistItem.detalle}
+                          onChange={(e) =>
+                            setEditingHistItem({ ...editingHistItem, detalle: e.target.value })
+                          }
+                          placeholder="Detalle..."
+                          style={{ colorScheme: "light" }}
+                          className={`px-3 py-2 text-xs ${inputLight}`}
+                        />
                       </div>
                     )}
 
                     <div className="flex gap-2">
                       <button
                         type="submit"
-                        className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold"
+                        className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
                       >
-                        Guardar y Recalcular
+                        Guardar Cambios
                       </button>
                       <button
                         type="button"
@@ -6039,9 +6714,6 @@
                 )}
 
                 <div className="bg-white rounded-2xl border shadow-sm overflow-hidden">
-                  <div className="p-4 border-b font-bold text-sm">
-                    Movimientos Registrados ({historicoFiltrado.length})
-                  </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs text-left">
                       <thead className="bg-slate-50 uppercase border-b">
@@ -6050,54 +6722,147 @@
                           <th className="px-4 py-3">Turno</th>
                           <th className="px-4 py-3">Tipo</th>
                           <th className="px-4 py-3">Concepto</th>
-                          <th className="px-4 py-3">Detalle</th>
                           <th className="px-4 py-3 text-right">Importe</th>
+                          <th className="px-4 py-3 text-right">Stock Resultante</th>
                           <th className="px-4 py-3 text-center">Editar</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y">
-                        {historicoFiltrado.length === 0 ? (
-                          <tr>
-                            <td colSpan="7" className="px-4 py-8 text-center text-slate-400">
-                              No hay movimientos que coincidan con el filtro.
-                            </td>
-                          </tr>
-                        ) : (
-                          historicoFiltrado.map((h) => (
+                        {historicoFiltrado.map((h) => {
+                          const stockRes = h._orig?.stockResultante;
+                          return (
                             <tr key={`${h._source}_${h.id}`} className="hover:bg-slate-50">
                               <td className="px-4 py-2.5 whitespace-nowrap">{h.fecha}</td>
                               <td className="px-4 py-2.5 capitalize">{h.turno}</td>
                               <td className="px-4 py-2.5 font-semibold">{h.tipo}</td>
                               <td className="px-4 py-2.5">{h.concepto}</td>
-                              <td className="px-4 py-2.5 text-slate-500">{h.detalle || "—"}</td>
-                              <td
-                                className={`px-4 py-2.5 text-right font-bold whitespace-nowrap ${
-                                  h.importe < 0 ? "text-rose-600" : "text-slate-900"
-                                }`}
-                              >
+                              <td className="px-4 py-2.5 text-right font-bold whitespace-nowrap">
                                 {formatCurrency(h.importe)}
+                              </td>
+                              <td className="px-4 py-2.5 text-right whitespace-nowrap text-slate-600">
+                                {stockRes
+                                  ? formatCurrency(stockRes.billetes + stockRes.monedas)
+                                  : "—"}
                               </td>
                               <td className="px-4 py-2.5 text-center">
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    const extra =
+                                    if (
                                       h._source === "movimiento" &&
-                                      h._orig.tipo === "Cierre de Caja" &&
-                                      h._orig.cierreId
-                                        ? cierres.find((c) => c.id === h._orig.cierreId) || {}
-                                        : {};
-                                    setEditingHistItem({ ...extra, ...h });
+                                      h._orig?.tipo === "Cierre de Caja" &&
+                                      h._orig?.cierreId
+                                    ) {
+                                      const cierreObj = cierres.find(
+                                        (c) => c.id === h._orig.cierreId
+                                      );
+                                      if (cierreObj) {
+                                        const det = cierreObj.detalleCierre || {};
+                                        const mSobra = {};
+                                        const mFalta = {};
+                                        let libreSobraTexto = "";
+                                        let libreSobraImporte = "";
+                                        let libreFaltaTexto = "";
+                                        let libreFaltaImporte = "";
+                                        let envioDet = "";
+                                        let devItems = [];
+                                        let pagItems = [];
+                                        let premItems = [];
+                                        let pvItems = [];
+
+                                        const parseLineItems = (entries, includeMotivo = false) =>
+                                          entries.map((it, idx) => ({
+                                            uid: `ed_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+                                            titularId: findTitularIdByName(it.titular),
+                                            sorteo: findSorteoIdByLabel(it.sorteo),
+                                            ...(includeMotivo
+                                              ? { motivoCobro: it.motivoCobro || "Comunicada" }
+                                              : {}),
+                                            importe: String(it.importe ?? "")
+                                          }));
+
+                                        (det.sobraDetalle || []).forEach((entry) => {
+                                          if (entry.motivo === "Devolución de ventas pufo") {
+                                            devItems = parseLineItems(entry.items || []);
+                                          } else if (entry.motivo === "Pago de pufos") {
+                                            pagItems = parseLineItems(entry.items || [], true);
+                                          } else if (entry.motivo === "Premios abonados / de pufos") {
+                                            premItems = parseLineItems(entry.items || []);
+                                          } else if (
+                                            String(entry.motivo || "").startsWith("Motivo puntual:")
+                                          ) {
+                                            libreSobraTexto = String(entry.motivo)
+                                              .replace(/^Motivo puntual:\s*/, "")
+                                              .replace(/^Sin descripción$/, "");
+                                            libreSobraImporte = String(entry.importe ?? "");
+                                          } else {
+                                            mSobra[entry.motivo] = String(entry.importe ?? "");
+                                          }
+                                        });
+
+                                        (det.faltaDetalle || []).forEach((entry) => {
+                                          if (entry.motivo === "Pufo vendido") {
+                                            pvItems = parseLineItems(entry.items || []);
+                                          } else if (
+                                            String(entry.motivo || "").startsWith("Motivo puntual:")
+                                          ) {
+                                            libreFaltaTexto = String(entry.motivo)
+                                              .replace(/^Motivo puntual:\s*/, "")
+                                              .replace(/^Sin descripción$/, "");
+                                            libreFaltaImporte = String(entry.importe ?? "");
+                                          } else {
+                                            mFalta[entry.motivo] = String(entry.importe ?? "");
+                                            if (entry.motivo === "Envíos" && entry.nota) {
+                                              envioDet = entry.nota;
+                                            }
+                                          }
+                                        });
+
+                                        setEditingHistItem({
+                                          ...h,
+                                          prevCierre: cierreObj,
+                                          turno: cierreObj.turno,
+                                          bEmpiezas: String(cierreObj.bEmpiezas ?? 0),
+                                          mEmpiezas: String(cierreObj.mEmpiezas ?? 0),
+                                          bTerminas: String(cierreObj.bTerminas ?? 0),
+                                          mTerminas: String(cierreObj.mTerminas ?? 0),
+                                          tpv: String(cierreObj.tpv ?? 0),
+                                          ticketCaja: String(cierreObj.ticketCaja ?? 0),
+                                          ventas: String(cierreObj.ventas ?? 0),
+                                          tieneDescuadre:
+                                            det.tieneDescuadre !== undefined
+                                              ? !!det.tieneDescuadre
+                                              : (cierreObj.totalMotivosSobra || 0) > 0 ||
+                                                (cierreObj.totalMotivosFalta || 0) > 0,
+                                          motivosSobra: mSobra,
+                                          motivosFalta: mFalta,
+                                          envioDetalle: envioDet,
+                                          motivoLibreSobraTexto: libreSobraTexto,
+                                          motivoLibreSobraImporte: libreSobraImporte,
+                                          motivoLibreFaltaTexto: libreFaltaTexto,
+                                          motivoLibreFaltaImporte: libreFaltaImporte,
+                                          devolucionesPufoItems:
+                                            devItems.length > 0 ? devItems : [emptyLineItem()],
+                                          pagosPufoItems:
+                                            pagItems.length > 0 ? pagItems : [emptyLineItem()],
+                                          premiosAbonadosItems:
+                                            premItems.length > 0 ? premItems : [emptyLineItem()],
+                                          pufosVendidosItems:
+                                            pvItems.length > 0 ? pvItems : [emptyLineItem()]
+                                        });
+                                        return;
+                                      }
+                                    }
+                                    setEditingHistItem({ ...h, importe: String(h.importe) });
                                   }}
                                   className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50"
-                                  title="Editar y recalcular"
                                 >
                                   <Edit2 className="w-3.5 h-3.5" />
                                 </button>
                               </td>
                             </tr>
-                          ))
-                        )}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -6109,8 +6874,8 @@
       );
     }
 
-    const root = ReactDOM.createRoot(document.getElementById("root"));
-    root.render(<App />);
+    const rootElement = document.getElementById("root");
+    ReactDOM.createRoot(rootElement).render(<App />);
   </script>
 </body>
 </html>
